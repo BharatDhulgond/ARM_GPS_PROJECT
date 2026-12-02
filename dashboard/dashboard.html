@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GPS Trip Computer — ARM Cortex-M4</title>
+<style>
+:root{
+  --bg:#0b0d12; --panel:#151821; --panel2:#1b1f2a; --line:#262c3a; --line2:#323a4c;
+  --fg:#e8eaf0; --mut:#8e96ab; --dim:#5a6276;
+  --acc:#56a8ff; --ok:#45c98d; --warn:#f5ad31; --bad:#f2605f; --vio:#a98bff;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:
+  radial-gradient(1200px 600px at 20% -10%,rgba(86,168,255,.07),transparent 60%),
+  radial-gradient(900px 500px at 95% 0%,rgba(169,139,255,.06),transparent 55%),var(--bg);
+  color:var(--fg);font:14px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:14px 24px;
+  border-bottom:1px solid var(--line);background:rgba(21,24,33,.85);
+  backdrop-filter:blur(8px);position:sticky;top:0;z-index:20;flex-wrap:wrap}
+h1{font-size:16px;font-weight:600;margin:0;letter-spacing:.2px}
+h1 small{display:block;font-weight:400;font-size:12px;color:var(--mut);letter-spacing:0}
+.badge{font:600 11px var(--mono);letter-spacing:.9px;padding:5px 11px;border-radius:5px}
+.badge.asm{background:rgba(69,201,141,.14);color:var(--ok);border:1px solid rgba(69,201,141,.38)}
+.badge.demo{background:rgba(245,173,49,.14);color:var(--warn);border:1px solid rgba(245,173,49,.42)}
+.spacer{flex:1}
+button,label.file{background:var(--panel2);color:var(--fg);border:1px solid var(--line2);
+  border-radius:7px;padding:7px 14px;font-size:13px;cursor:pointer;
+  transition:background .14s,border-color .14s,transform .08s}
+button:hover,label.file:hover{border-color:var(--dim);background:#232836}
+button:active{transform:translateY(1px)}
+button.on{background:var(--acc);border-color:var(--acc);color:#07131f;font-weight:600}
+input[type=file]{display:none}
+kbd{font:11px var(--mono);background:#222736;border:1px solid var(--line2);
+  border-bottom-width:2px;border-radius:4px;padding:1px 5px;color:var(--mut)}
+#banner{display:none;padding:9px 24px;background:rgba(245,173,49,.1);
+  border-bottom:1px solid rgba(245,173,49,.28);color:var(--warn);font-size:13px}
+#banner.show{display:block}
+main{padding:18px 24px 44px;max-width:1460px;margin:0 auto}
+.grid{display:grid;gap:16px}
+.c2{grid-template-columns:1.5fr 1fr}
+.c11{grid-template-columns:1fr 1fr}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.panel>h2{margin:0;padding:11px 16px;font-size:11px;font-weight:600;letter-spacing:.9px;
+  text-transform:uppercase;color:var(--mut);border-bottom:1px solid var(--line);
+  display:flex;align-items:center;gap:8px}
+.pad{padding:16px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:11px;margin-bottom:16px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:13px 15px;
+  position:relative;overflow:hidden}
+.tile::after{content:"";position:absolute;inset:0;background:var(--acc);opacity:0;
+  pointer-events:none;transition:opacity .45s}
+.tile.flash::after{opacity:.09;transition:none}
+.tile .k{font-size:10.5px;letter-spacing:.7px;text-transform:uppercase;color:var(--mut)}
+.tile .v{font:600 23px/1.3 var(--mono);margin-top:2px;transition:color .25s}
+.tile .v.sm{font-size:17px}
+.ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)} .mut{color:var(--mut)}
+canvas{display:block;width:100%}
+#mapwrap{position:relative}
+#tip{position:absolute;pointer-events:none;opacity:0;transition:opacity .12s;
+  background:#0c0f16;border:1px solid var(--line2);border-radius:7px;padding:7px 10px;
+  font:11.5px var(--mono);white-space:pre;z-index:5;box-shadow:0 6px 20px rgba(0,0,0,.5)}
+#tip.on{opacity:1}
+.ctl{display:flex;align-items:center;gap:9px;padding:11px 16px;border-top:1px solid var(--line);flex-wrap:wrap}
+.timeline{position:relative;height:30px;margin:0 16px;cursor:pointer}
+.tl-track{position:absolute;top:13px;left:0;right:0;height:4px;border-radius:2px;background:#242a37}
+.tl-fill{position:absolute;top:13px;left:0;height:4px;border-radius:2px;background:var(--acc)}
+.tl-m{position:absolute;top:8px;width:3px;height:14px;border-radius:2px;transform:translateX(-1px)}
+.tl-head{position:absolute;top:7px;width:3px;height:16px;background:#fff;border-radius:2px;
+  box-shadow:0 0 8px rgba(255,255,255,.6);transform:translateX(-1px)}
+.pos{font:12px var(--mono);color:var(--mut);min-width:58px;text-align:right}
+.legend{display:flex;gap:14px;font-size:11px;color:var(--dim);padding:0 16px 11px;flex-wrap:wrap}
+.legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
+table{width:100%;border-collapse:collapse;font:12px var(--mono)}
+th{position:sticky;top:0;background:var(--panel2);color:var(--mut);font-weight:600;
+  text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);
+  font-family:system-ui,sans-serif;font-size:10.5px;letter-spacing:.6px;text-transform:uppercase}
+td{padding:6px 10px;border-bottom:1px solid rgba(38,44,58,.55);white-space:nowrap}
+tbody tr{cursor:pointer;transition:background .1s}
+tbody tr:hover{background:rgba(86,168,255,.08)}
+tbody tr.cur{background:rgba(86,168,255,.17);box-shadow:inset 3px 0 0 var(--acc)}
+tbody tr.bad td{color:var(--bad)}
+.scroll{max-height:330px;overflow:auto}
+.raw{font-size:11px;color:var(--mut);max-width:400px;overflow:hidden;text-overflow:ellipsis}
+.alert{display:flex;gap:11px;padding:11px 16px;border-bottom:1px solid var(--line);align-items:flex-start}
+.alert:last-child{border-bottom:none}
+.alert.live{background:rgba(242,96,95,.08)}
+.dot{width:8px;height:8px;border-radius:50%;margin-top:6px;flex:none}
+.alert.live .dot{animation:pulse 1.1s ease-out infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 currentColor}70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
+.alert .t{font-weight:600;font-size:13px} .alert .s{font-size:12px;color:var(--mut)}
+.kv{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid rgba(38,44,58,.55);font-size:13px}
+.kv:last-child{border-bottom:none}
+.kv .n{color:var(--mut)} .kv .v{font-family:var(--mono)}
+.empty{padding:50px 24px;text-align:center;color:var(--mut)}
+.note{font-size:11.5px;color:var(--dim);padding:0 16px 14px}
+/* sentence decoder */
+.dec{padding:16px;font:14px/2.1 var(--mono);word-break:break-all}
+.fld{padding:3px 5px;border-radius:4px;border-bottom:2px solid transparent;transition:all .15s}
+.fld.on{box-shadow:0 0 0 1px currentColor inset}
+.f-hdr{color:#8e96ab;background:rgba(142,150,171,.1)}
+.f-time{color:#56a8ff;background:rgba(86,168,255,.12)}
+.f-st{color:#45c98d;background:rgba(69,201,141,.13)}
+.f-lat{color:#f5ad31;background:rgba(245,173,49,.13)}
+.f-lon{color:#f5ad31;background:rgba(245,173,49,.13)}
+.f-spd{color:#a98bff;background:rgba(169,139,255,.14)}
+.f-cs{color:#f2605f;background:rgba(242,96,95,.13)}
+.f-o{color:#5a6276}
+.chips{display:flex;gap:10px;padding:0 16px 16px;flex-wrap:wrap}
+.chip{border:1px solid var(--line2);border-radius:9px;padding:9px 13px;min-width:132px;background:var(--panel2)}
+.chip .k{font-size:10px;letter-spacing:.6px;text-transform:uppercase;color:var(--mut)}
+.chip .v{font:600 16px var(--mono);margin-top:2px}
+.chip.lat .v,.chip.lon .v{color:#f5ad31} .chip.spd .v{color:#a98bff}
+.vbadge{font:600 10.5px var(--mono);letter-spacing:.7px;padding:3px 8px;border-radius:4px;margin-left:auto}
+.vbadge.ok{background:rgba(69,201,141,.15);color:var(--ok)}
+.vbadge.bad{background:rgba(242,96,95,.15);color:var(--bad)}
+</style>
+</head>
+<body>
+<header>
+  <h1>GPS Trip Computer <small id="sub">ARM Cortex-M4 assembly · Keil simulator</small></h1>
+  <span id="mode" class="badge demo">DEMO</span>
+  <span class="spacer"></span>
+  <span style="font-size:11.5px;color:var(--dim)"><kbd>space</kbd> play <kbd>←</kbd><kbd>→</kbd> step <kbd>R</kbd> restart</span>
+  <label class="file">Load results.json<input type="file" id="file" accept=".json"></label>
+</header>
+<div id="banner">Demo data — synthetic, not produced by the assembly program. Load
+  <code>results.json</code> to show real results.</div>
+
+<main>
+  <div class="tiles" id="tiles"></div>
+
+  <div class="grid c2" style="margin-bottom:16px">
+    <div class="panel">
+      <h2>Route and geofence</h2>
+      <div id="mapwrap"><canvas id="map" height="430"></canvas><div id="tip"></div></div>
+      <div class="timeline" id="tl">
+        <div class="tl-track"></div><div class="tl-fill" id="tlf"></div>
+        <div class="tl-head" id="tlh"></div>
+      </div>
+      <div class="legend">
+        <span><i style="background:#45c98d"></i>inside zone</span>
+        <span><i style="background:#f2605f"></i>outside zone</span>
+        <span><i style="background:#f5ad31"></i>over speed limit</span>
+        <span><i style="background:#8e96ab"></i>checksum rejected</span>
+      </div>
+      <div class="ctl">
+        <button id="play">▶ Play</button>
+        <button id="rst">Restart</button>
+        <button class="sp on" data-s="1">1×</button>
+        <button class="sp" data-s="2">2×</button>
+        <button class="sp" data-s="5">5×</button>
+        <span class="spacer"></span>
+        <span class="pos" id="pos">0 / 0</span>
+      </div>
+    </div>
+    <div>
+      <div class="panel" style="margin-bottom:16px"><h2>Alerts</h2><div id="alerts"></div></div>
+      <div class="panel"><h2>Verification</h2><div class="pad" id="verify"></div></div>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-bottom:16px">
+    <h2>Sentence under the parser <span id="decv"></span></h2>
+    <div class="dec" id="dec"></div>
+    <div class="chips" id="chips"></div>
+    <div class="note">Field colouring marks the positions <code>find_field</code> walks to.
+      The decoded values below are the ones <code>parse_rmc</code> produced and stored in the
+      trace buffer — this page does not parse anything.</div>
+  </div>
+
+  <div class="grid c11" style="margin-bottom:16px">
+    <div class="panel"><h2>Speed profile</h2><canvas id="spd" height="195"></canvas>
+      <div class="note">One point per valid sentence, as reported by the assembly.</div></div>
+    <div class="panel"><h2>Distance travelled</h2><canvas id="dst" height="195"></canvas>
+      <div class="note">Cumulative great-circle distance, summed on the target.</div></div>
+  </div>
+
+  <div class="panel">
+    <h2>NMEA sentence analyzer</h2>
+    <div class="scroll">
+      <table><thead><tr><th>#</th><th>Checksum</th><th>Latitude</th><th>Longitude</th>
+        <th>Speed km/h</th><th>Seg km</th><th>Cum km</th><th>Fence</th><th>Raw sentence</th>
+        </tr></thead><tbody id="rows"></tbody></table>
+    </div>
+  </div>
+</main>
+
+<script>
+const DEMO = {"mode":"demo","meta":{"source_log":"route_01.nmea","route_title":"City loop leaving a 1.2 km zone","speed_limit_kmh":80.0,"geofence":{"center_lat":12.9716,"center_lon":77.5946,"radius_km":1.29}},"summary":{"total_distance_km":7.290048,"max_speed_kmh":96.8596,"valid_count":47,"corrupted_count":3,"lines_processed":50,"geofence_exit_line":37,"speed_violation_line":41,"flags":{"first_fix":true,"geofence_exit":true,"overspeed":true,"checksum_fail":true,"complete":true}},"records":[{"index":1,"raw":"$GPRMC,060000.00,A,1258.5924,N,07735.6760,E,019.4,038.0,281126,,,A*54","valid":true,"parsed":true,"lat":12.97654,"lon":77.5946,"speed_kmh":35.93,"segment_distance_km":0.0,"cumulative_distance_km":0.0,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":2,"raw":"$GPRMC,060010.00,A,1258.5876,N,07735.7308,E,022.1,038.0,281126,,,A*55","valid":true,"parsed":true,"lat":12.97646,"lon":77.595513,"speed_kmh":40.93,"segment_distance_km":0.09936,"cumulative_distance_km":0.09936,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":3,"raw":"$GPRMC,060020.00,A,1258.5705,N,07735.7909,E,023.9,038.0,281126,,,A*5F","valid":true,"parsed":true,"lat":12.976175,"lon":77.596515,"speed_kmh":44.26,"segment_distance_km":0.11307,"cumulative_distance_km":0.21243,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":4,"raw":"$GPRMC,060030.00,A,1258.5389,N,07735.8504,E,025.2,038.0,281126,,,A*5D","valid":true,"parsed":true,"lat":12.975648,"lon":77.597507,"speed_kmh":46.67,"segment_distance_km":0.12237,"cumulative_distance_km":0.33481,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":5,"raw":"$GPRMC,060040.00,A,1258.4924,N,07735.9038,E,024.5,038.0,281126,,,A*5B","valid":true,"parsed":true,"lat":12.974873,"lon":77.598397,"speed_kmh":45.37,"segment_distance_km":0.12933,"cumulative_distance_km":0.46414,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":6,"raw":"$GPRMC,060050.00,A,1258.4369,N,07735.9436,E,023.0,038.0,281126,,,A*51","valid":true,"parsed":true,"lat":12.973948,"lon":77.59906,"speed_kmh":42.6,"segment_distance_km":0.12548,"cumulative_distance_km":0.58962,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":7,"raw":"$GPRMC,060100.00,A,1258.3781,N,07935.9683,E,022.5,038.0,281126,,,A*58","valid":false,"parsed":false,"lat":0.0,"lon":0.0,"speed_kmh":0.0,"segment_distance_km":0.0,"cumulative_distance_km":0.58962,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":8,"raw":"$GPRMC,060110.00,A,1258.3169,N,07735.9795,E,020.2,038.0,281126,,,A*5A","valid":true,"parsed":true,"lat":12.971948,"lon":77.599658,"speed_kmh":37.41,"segment_distance_km":0.23165,"cumulative_distance_km":0.82127,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":9,"raw":"$GPRMC,060120.00,A,1258.2610,N,07735.9781,E,016.3,038.0,281126,,,A*50","valid":true,"parsed":true,"lat":12.971017,"lon":77.599635,"speed_kmh":30.19,"segment_distance_km":0.10363,"cumulative_distance_km":0.92489,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":10,"raw":"$GPRMC,060130.00,A,1258.2166,N,07735.9691,E,016.1,038.0,281126,,,A*55","valid":true,"parsed":true,"lat":12.970277,"lon":77.599485,"speed_kmh":29.82,"segment_distance_km":0.08387,"cumulative_distance_km":1.00877,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":11,"raw":"$GPRMC,060140.00,A,1258.1746,N,07735.9535,E,013.8,038.0,281126,,,A*54","valid":true,"parsed":true,"lat":12.969577,"lon":77.599225,"speed_kmh":25.56,"segment_distance_km":0.08278,"cumulative_distance_km":1.09154,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":12,"raw":"$GPRMC,060150.00,A,1258.1407,N,07735.9352,E,015.5,038.0,281126,,,A*5F","valid":true,"parsed":true,"lat":12.969012,"lon":77.59892,"speed_kmh":28.71,"segment_distance_km":0.07099,"cumulative_distance_km":1.16253,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":13,"raw":"$GPRMC,060200.00,A,1258.1058,N,07735.9093,E,015.0,038.0,281126,,,A*5C","valid":true,"parsed":true,"lat":12.96843,"lon":77.598488,"speed_kmh":27.78,"segment_distance_km":0.07982,"cumulative_distance_km":1.24235,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":14,"raw":"$GPRMC,060210.00,A,1258.0758,N,07735.8797,E,016.9,038.0,281126,,,A*53","valid":true,"parsed":true,"lat":12.96793,"lon":77.597995,"speed_kmh":31.3,"segment_distance_km":0.07713,"cumulative_distance_km":1.31948,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":15,"raw":"$GPRMC,060220.00,A,1258.0473,N,07735.8416,E,020.0,038.0,281126,,,A*5C","valid":true,"parsed":true,"lat":12.967455,"lon":77.59736,"speed_kmh":37.04,"segment_distance_km":0.08674,"cumulative_distance_km":1.40622,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":16,"raw":"$GPRMC,060230.00,A,1258.0217,N,07735.7913,E,022.3,038.0,281126,,,A*5F","valid":true,"parsed":true,"lat":12.967028,"lon":77.596522,"speed_kmh":41.3,"segment_distance_km":0.10248,"cumulative_distance_km":1.50871,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":17,"raw":"$GPRMC,060240.00,A,1258.0043,N,07735.7304,E,023.4,038.0,281126,,,A*51","valid":true,"parsed":true,"lat":12.966738,"lon":77.595507,"speed_kmh":43.34,"segment_distance_km":0.11461,"cumulative_distance_km":1.62332,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":18,"raw":"$GPRMC,060250.00,A,1257.9998,N,07735.6642,E,023.6,038.0,281126,,,A*5D","valid":true,"parsed":true,"lat":12.966663,"lon":77.594403,"speed_kmh":43.71,"segment_distance_km":0.11985,"cumulative_distance_km":1.74317,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":19,"raw":"$GPRMC,060300.00,A,1258.0095,N,07735.5979,E,024.5,038.0,281126,,,A*01","valid":false,"parsed":false,"lat":0.0,"lon":0.0,"speed_kmh":0.0,"segment_distance_km":0.0,"cumulative_distance_km":1.74317,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":20,"raw":"$GPRMC,060310.00,A,1258.0343,N,07735.5332,E,023.0,038.0,281126,,,A*55","valid":true,"parsed":true,"lat":12.967238,"lon":77.59222,"speed_kmh":42.6,"segment_distance_km":0.24507,"cumulative_distance_km":1.98824,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":21,"raw":"$GPRMC,060320.00,A,1258.0700,N,07735.4792,E,021.7,038.0,281126,,,A*5F","valid":true,"parsed":true,"lat":12.967833,"lon":77.59132,"speed_kmh":40.19,"segment_distance_km":0.11785,"cumulative_distance_km":2.10609,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":22,"raw":"$GPRMC,060330.00,A,1258.1133,N,07735.4365,E,018.6,038.0,281126,,,A*5E","valid":true,"parsed":true,"lat":12.968555,"lon":77.590608,"speed_kmh":34.45,"segment_distance_km":0.11129,"cumulative_distance_km":2.21738,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":23,"raw":"$GPRMC,060340.00,A,1258.1564,N,07735.4076,E,016.3,038.0,281126,,,A*55","valid":true,"parsed":true,"lat":12.969273,"lon":77.590127,"speed_kmh":30.19,"segment_distance_km":0.09541,"cumulative_distance_km":2.3128,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":24,"raw":"$GPRMC,060350.00,A,1258.1978,N,07735.3890,E,015.2,038.0,281126,,,A*50","valid":true,"parsed":true,"lat":12.969963,"lon":77.589817,"speed_kmh":28.15,"segment_distance_km":0.08376,"cumulative_distance_km":2.39655,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":25,"raw":"$GPRMC,060400.00,A,1258.2384,N,07735.3776,E,014.9,038.0,281126,,,A*55","valid":true,"parsed":true,"lat":12.97064,"lon":77.589627,"speed_kmh":27.59,"segment_distance_km":0.07801,"cumulative_distance_km":2.47456,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":26,"raw":"$GPRMC,060410.00,A,1258.2795,N,07735.3723,E,014.1,038.0,281126,,,A*58","valid":true,"parsed":true,"lat":12.971325,"lon":77.589538,"speed_kmh":26.11,"segment_distance_km":0.07677,"cumulative_distance_km":2.55133,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":27,"raw":"$GPRMC,060420.00,A,1258.3185,N,07735.3727,E,026.2,038.0,281126,,,A*5B","valid":true,"parsed":true,"lat":12.971975,"lon":77.589545,"speed_kmh":48.52,"segment_distance_km":0.07228,"cumulative_distance_km":2.62361,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":28,"raw":"$GPRMC,060430.00,A,1258.3725,N,07735.4226,E,027.6,038.0,281126,,,A*50","valid":true,"parsed":true,"lat":12.972875,"lon":77.590377,"speed_kmh":51.12,"segment_distance_km":0.13467,"cumulative_distance_km":2.75828,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":29,"raw":"$GPRMC,060440.00,A,1258.4294,N,07735.4752,E,029.1,038.0,281126,,,A*50","valid":true,"parsed":true,"lat":12.973823,"lon":77.591253,"speed_kmh":53.89,"segment_distance_km":0.14193,"cumulative_distance_km":2.90021,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":30,"raw":"$GPRMC,060450.00,A,1258.4893,N,07735.5305,E,031.0,038.0,281126,,,A*53","valid":true,"parsed":true,"lat":12.974822,"lon":77.592175,"speed_kmh":57.41,"segment_distance_km":0.14932,"cumulative_distance_km":3.04953,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":31,"raw":"$GPRMC,060500.00,A,1258.5532,N,07735.5896,E,032.2,038.0,281126,,,A*50","valid":true,"parsed":true,"lat":12.975887,"lon":77.59316,"speed_kmh":59.63,"segment_distance_km":0.15942,"cumulative_distance_km":3.20895,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":32,"raw":"$GPRMC,060510.00,A,1258.6195,N,07735.6509,E,032.4,038.0,281126,,,A*55","valid":true,"parsed":true,"lat":12.976992,"lon":77.594182,"speed_kmh":60.0,"segment_distance_km":0.16539,"cumulative_distance_km":3.37433,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":33,"raw":"$GPRMC,060520.00,A,1258.6862,N,07735.7125,E,034.4,038.0,281126,,,A*5A","valid":true,"parsed":true,"lat":12.978103,"lon":77.595208,"speed_kmh":63.71,"segment_distance_km":0.1663,"cumulative_distance_km":3.54063,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":34,"raw":"$GPRMC,060530.00,A,1258.7570,N,07735.7779,E,034.5,038.0,281126,,,A*5A","valid":true,"parsed":true,"lat":12.979283,"lon":77.596298,"speed_kmh":63.89,"segment_distance_km":0.17654,"cumulative_distance_km":3.71717,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":35,"raw":"$GPRMC,060540.00,A,1258.8281,N,07735.8436,E,035.6,038.0,281126,,,A*5E","valid":true,"parsed":true,"lat":12.980468,"lon":77.597393,"speed_kmh":65.93,"segment_distance_km":0.17731,"cumulative_distance_km":3.89448,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":36,"raw":"$GPRMC,060550.00,A,1258.9015,N,07735.9114,E,037.2,038.0,281126,,,A*53","valid":true,"parsed":true,"lat":12.981692,"lon":77.598523,"speed_kmh":68.89,"segment_distance_km":0.18302,"cumulative_distance_km":4.0775,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":37,"raw":"$GPRMC,060600.00,A,1258.9782,N,07735.9823,E,038.9,038.0,281126,,,A*55","valid":true,"parsed":true,"lat":12.98297,"lon":77.599705,"speed_kmh":72.04,"segment_distance_km":0.19131,"cumulative_distance_km":4.2688,"inside_geofence":false,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":38,"raw":"$GPRMC,060610.00,A,1259.0584,N,07736.0563,E,040.2,038.0,281126,,,A*5Z","valid":false,"parsed":false,"lat":0.0,"lon":0.0,"speed_kmh":0.0,"segment_distance_km":0.0,"cumulative_distance_km":4.2688,"inside_geofence":true,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":39,"raw":"$GPRMC,060620.00,A,1259.1411,N,07736.1328,E,041.1,038.0,281126,,,A*5A","valid":true,"parsed":true,"lat":12.985685,"lon":77.602213,"speed_kmh":76.12,"segment_distance_km":0.40621,"cumulative_distance_km":4.67501,"inside_geofence":false,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":40,"raw":"$GPRMC,060630.00,A,1259.2258,N,07736.2110,E,041.5,038.0,281126,,,A*5D","valid":true,"parsed":true,"lat":12.987097,"lon":77.603517,"speed_kmh":76.86,"segment_distance_km":0.21114,"cumulative_distance_km":4.88616,"inside_geofence":false,"speed_violation":false,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":41,"raw":"$GPRMC,060640.00,A,1259.3114,N,07736.2901,E,043.4,038.0,281126,,,A*5B","valid":true,"parsed":true,"lat":12.988523,"lon":77.604835,"speed_kmh":80.38,"segment_distance_km":0.21347,"cumulative_distance_km":5.09963,"inside_geofence":false,"speed_violation":true,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":42,"raw":"$GPRMC,060650.00,A,1259.4007,N,07736.3727,E,043.5,038.0,281126,,,A*54","valid":true,"parsed":true,"lat":12.990012,"lon":77.606212,"speed_kmh":80.56,"segment_distance_km":0.22279,"cumulative_distance_km":5.32242,"inside_geofence":false,"speed_violation":true,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":43,"raw":"$GPRMC,060700.00,A,1259.4904,N,07736.4556,E,045.7,038.0,281126,,,A*5D","valid":true,"parsed":true,"lat":12.991507,"lon":77.607593,"speed_kmh":84.64,"segment_distance_km":0.22371,"cumulative_distance_km":5.54613,"inside_geofence":false,"speed_violation":true,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":44,"raw":"$GPRMC,060710.00,A,1259.5846,N,07736.5426,E,045.8,038.0,281126,,,A*52","valid":true,"parsed":true,"lat":12.993077,"lon":77.609043,"speed_kmh":84.82,"segment_distance_km":0.23486,"cumulative_distance_km":5.78099,"inside_geofence":false,"speed_violation":true,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":45,"raw":"$GPRMC,060720.00,A,1259.6791,N,07736.6298,E,048.0,038.0,281126,,,A*52","valid":true,"parsed":true,"lat":12.994652,"lon":77.610497,"speed_kmh":88.9,"segment_distance_km":0.23551,"cumulative_distance_km":6.0165,"inside_geofence":false,"speed_violation":true,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":46,"raw":"$GPRMC,060730.00,A,1259.7780,N,07736.7213,E,047.9,038.0,281126,,,A*56","valid":true,"parsed":true,"lat":12.9963,"lon":77.612022,"speed_kmh":88.71,"segment_distance_km":0.24677,"cumulative_distance_km":6.26327,"inside_geofence":false,"speed_violation":true,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":47,"raw":"$GPRMC,060740.00,A,1259.8767,N,07736.8124,E,049.0,038.0,281126,,,A*58","valid":true,"parsed":true,"lat":12.997945,"lon":77.61354,"speed_kmh":90.75,"segment_distance_km":0.24601,"cumulative_distance_km":6.50928,"inside_geofence":false,"speed_violation":true,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":48,"raw":"$GPRMC,060750.00,A,1259.9777,N,07736.9058,E,050.6,038.0,281126,,,A*5C","valid":true,"parsed":true,"lat":12.999628,"lon":77.615097,"speed_kmh":93.71,"segment_distance_km":0.25195,"cumulative_distance_km":6.76124,"inside_geofence":false,"speed_violation":true,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":49,"raw":"$GPRMC,060800.00,A,1300.0819,N,07737.0021,E,052.3,038.0,281126,,,A*54","valid":true,"parsed":true,"lat":13.001365,"lon":77.616702,"speed_kmh":96.86,"segment_distance_km":0.25987,"cumulative_distance_km":7.0211,"inside_geofence":false,"speed_violation":true,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}},{"index":50,"raw":"$GPRMC,060810.00,A,1300.1898,N,07737.1017,E,052.3,038.0,281126,,,A*59","valid":true,"parsed":true,"lat":13.003163,"lon":77.618362,"speed_kmh":96.86,"segment_distance_km":0.26895,"cumulative_distance_km":7.29005,"inside_geofence":false,"speed_violation":true,"cycles":{"validate":0,"parse":0,"haversine":0,"total":0}}],"verification":{"self_test":"NOT_RUN","total_cycles":0,"reference":{"total_distance_km":7.290048,"max_speed_kmh":96.8596,"valid_count":47,"corrupted_count":3,"lines_processed":50,"geofence_exit_line":37,"speed_violation_line":41},"tolerances":{"distance_km":0.01,"speed_kmh":0.05}}};
+const $ = s => document.querySelector(s);
+let D = null, t = 0, frac = 0, raf = null, playing = false, speed = 1, lastTs = 0;
+let hover = -1, prevTiles = {};
+
+/* ---------------- load ---------------- */
+function load(d){
+  D = d; t = 0; frac = 0;
+  const demo = d.mode !== 'assembly';
+  $('#mode').textContent = demo ? 'DEMO' : 'ASSEMBLY';
+  $('#mode').className = 'badge ' + (demo ? 'demo' : 'asm');
+  $('#banner').classList.toggle('show', demo);
+  const rt = d.meta.route_title, rn = d.meta.route;
+  $('#sub').textContent = 'ARM Cortex-M4 assembly · Keil simulator'
+    + (rt ? '  ·  ' + (rn ? rn + ': ' : '') + rt : '');
+  prevTiles = {};
+  buildAlerts(); buildVerify(); buildRows(); buildTimeline(); redraw();
+}
+$('#file').onchange = e => {
+  const f = e.target.files[0]; if(!f) return;
+  const r = new FileReader();
+  r.onload = () => { try{ stop(); load(JSON.parse(r.result)); }
+                     catch(err){ alert('Could not read that file: ' + err.message); } };
+  r.readAsText(f);
+};
+
+/* ---------------- data helpers ---------------- */
+const isFix = r => r.valid && (r.lat || r.lon);
+const fixes = () => D.records.filter(isFix);
+const upto  = () => D.records.slice(0, t + 1).filter(isFix);
+const lerp = (a, b, k) => a + (b - a) * k;
+
+/* ---------------- tiles ---------------- */
+function buildTiles(){
+  const s = D.summary, seen = upto(), last = seen[seen.length - 1];
+  const inside = last ? last.inside_geofence : true;
+  const rows = [
+    ['dist', 'Distance', (last ? last.cumulative_distance_km : 0).toFixed(3) + ' km', ''],
+    ['cur', 'Current speed', last ? last.speed_kmh.toFixed(1) + ' km/h' : '—',
+      last && last.speed_violation ? 'bad' : ''],
+    ['max', 'Max speed', s.max_speed_kmh.toFixed(1) + ' km/h', ''],
+    ['n', 'Sentences', (t + 1) + ' / ' + s.lines_processed, ''],
+    ['v', 'Valid', String(s.valid_count), 'ok'],
+    ['c', 'Corrupted', String(s.corrupted_count), s.corrupted_count ? 'bad' : 'mut'],
+    ['g', 'Geofence', inside ? 'INSIDE' : 'OUTSIDE', inside ? 'ok' : 'bad'],
+  ];
+  const host = $('#tiles');
+  if(host.children.length !== rows.length)
+    host.innerHTML = rows.map(([id]) =>
+      `<div class="tile" data-id="${id}"><div class="k"></div><div class="v"></div></div>`).join('');
+  rows.forEach(([id, k, v, c], i) => {
+    const el = host.children[i];
+    el.querySelector('.k').textContent = k;
+    const ve = el.querySelector('.v');
+    ve.className = 'v ' + (v.length > 9 ? 'sm ' : '') + c;
+    if(prevTiles[id] !== v){
+      ve.textContent = v;
+      if(prevTiles[id] !== undefined){
+        el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+      }
+      prevTiles[id] = v;
+    }
+  });
+}
+
+/* ---------------- timeline ---------------- */
+function buildTimeline(){
+  const tl = $('#tl'), n = D.records.length;
+  [...tl.querySelectorAll('.tl-m')].forEach(e => e.remove());
+  const add = (i, col, title) => {
+    const m = document.createElement('div');
+    m.className = 'tl-m'; m.style.left = (i / (n - 1) * 100) + '%';
+    m.style.background = col; m.title = title; tl.appendChild(m);
+  };
+  D.records.forEach((r, i) => { if(!r.valid) add(i, '#8e96ab', 'sentence ' + r.index + ' rejected'); });
+  D.records.forEach((r, i) => { if(r.speed_violation) add(i, '#f5ad31', 'over limit at ' + r.index); });
+  const ex = D.summary.geofence_exit_line;
+  if(ex){ const i = D.records.findIndex(r => r.index === ex);
+    if(i >= 0) add(i, '#f2605f', 'geofence exit at ' + ex); }
+}
+$('#tl').onclick = e => {
+  const b = e.currentTarget.getBoundingClientRect();
+  stop(); t = Math.round((e.clientX - b.left) / b.width * (D.records.length - 1));
+  t = Math.max(0, Math.min(D.records.length - 1, t)); frac = 0; redraw();
+};
+
+/* ---------------- map ---------------- */
+let P = null;
+function setProj(w, h){
+  const g = D.meta.geofence, pts = fixes();
+  const lat0 = g.center_lat, k = Math.cos(lat0 * Math.PI / 180);
+  const X = p => (p.lon - g.center_lon) * k, Y = p => -(p.lat - lat0);
+  const rad = g.radius_km / 111.32;
+  let x0 = -rad, x1 = rad, y0 = -rad, y1 = rad;
+  pts.forEach(p => { const x = X(p), y = Y(p);
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); });
+  const pad = 44;
+  const sc = Math.min((w - 2 * pad) / (x1 - x0 || 1), (h - 2 * pad) / (y1 - y0 || 1));
+  const ox = (w - (x1 + x0) * sc) / 2, oy = (h - (y1 + y0) * sc) / 2;
+  P = { to: p => [X(p) * sc + ox, Y(p) * sc + oy], r: rad * sc, c: [ox, oy] };
+}
+function vehiclePos(){
+  const seen = upto(); if(!seen.length) return null;
+  const a = seen[seen.length - 1];
+  const nxt = D.records.slice(t + 1).find(isFix);
+  if(!nxt || !frac) return [...P.to(a), a];
+  const [ax, ay] = P.to(a), [bx, by] = P.to(nxt);
+  return [lerp(ax, bx, frac), lerp(ay, by, frac), a];
+}
+function redraw(){
+  if(!D) return;
+  const cv = $('#map'), w = cv.clientWidth, h = 430, dpr = devicePixelRatio;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const c = cv.getContext('2d'); c.scale(dpr, dpr);
+  setProj(w, h);
+
+  c.strokeStyle = 'rgba(255,255,255,.035)';
+  for(let x = 0; x < w; x += 46){ c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); }
+  for(let y = 0; y < h; y += 46){ c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+
+  c.beginPath(); c.arc(P.c[0], P.c[1], P.r, 0, 7);
+  c.fillStyle = 'rgba(86,168,255,.065)'; c.fill();
+  c.strokeStyle = 'rgba(86,168,255,.5)'; c.setLineDash([7, 6]); c.lineWidth = 1.5; c.stroke();
+  c.setLineDash([]);
+  c.fillStyle = '#56a8ff'; c.font = '11px ui-monospace,monospace';
+  c.fillText('geofence  r = ' + D.meta.geofence.radius_km.toFixed(2) + ' km',
+             P.c[0] - P.r, P.c[1] - P.r - 9);
+
+  const all = fixes(), seen = upto();
+  c.strokeStyle = 'rgba(255,255,255,.09)'; c.lineWidth = 2; c.beginPath();
+  all.forEach((p, i) => { const [x, y] = P.to(p); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+  c.stroke();
+
+  c.lineWidth = 3; c.lineJoin = c.lineCap = 'round';
+  for(let i = 1; i < seen.length; i++){
+    const [ax, ay] = P.to(seen[i - 1]), [bx, by] = P.to(seen[i]);
+    const age = (seen.length - i) / Math.max(12, seen.length);
+    c.globalAlpha = 0.45 + 0.55 * (1 - Math.min(1, age * 1.6));
+    c.strokeStyle = seen[i].inside_geofence ? '#45c98d' : '#f2605f';
+    c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
+  }
+  c.globalAlpha = 1;
+  seen.forEach(p => { const [x, y] = P.to(p);
+    if(p.speed_violation){ c.fillStyle = '#f5ad31';
+      c.beginPath(); c.arc(x, y, 3.4, 0, 7); c.fill(); }
+    else { c.fillStyle = 'rgba(255,255,255,.4)';
+      c.beginPath(); c.arc(x, y, 2, 0, 7); c.fill(); } });
+
+  if(all.length){
+    const [sx, sy] = P.to(all[0]);
+    c.fillStyle = '#45c98d'; c.beginPath(); c.arc(sx, sy, 5, 0, 7); c.fill();
+    c.fillStyle = '#8e96ab'; c.fillText('start', sx + 10, sy + 4);
+    const [ex2, ey2] = P.to(all[all.length - 1]);
+    c.fillStyle = 'rgba(255,255,255,.35)'; c.beginPath(); c.arc(ex2, ey2, 4, 0, 7); c.fill();
+    c.fillStyle = '#8e96ab'; c.fillText('end', ex2 + 10, ey2 + 4);
+  }
+  const exL = D.summary.geofence_exit_line;
+  if(exL){ const p = D.records.find(r => r.index === exL);
+    if(p && isFix(p)){ const [x, y] = P.to(p);
+      c.strokeStyle = '#f2605f'; c.lineWidth = 2;
+      c.beginPath(); c.arc(x, y, 10, 0, 7); c.stroke();
+      c.fillStyle = '#f2605f'; c.fillText('exit #' + exL, x + 14, y + 4); } }
+
+  const v = vehiclePos();
+  if(v){
+    const [vx, vy, rec] = v;
+    c.beginPath(); c.arc(vx, vy, 13, 0, 7);
+    c.fillStyle = rec.inside_geofence ? 'rgba(69,201,141,.16)' : 'rgba(242,96,95,.16)'; c.fill();
+    c.beginPath(); c.arc(vx, vy, 7, 0, 7);
+    c.fillStyle = rec.inside_geofence ? '#45c98d' : '#f2605f'; c.fill();
+    c.strokeStyle = '#0b0d12'; c.lineWidth = 2.5; c.stroke();
+  }
+  if(hover >= 0){
+    const p = D.records[hover];
+    if(p && isFix(p)){ const [x, y] = P.to(p);
+      c.strokeStyle = '#fff'; c.lineWidth = 1.5;
+      c.beginPath(); c.arc(x, y, 7, 0, 7); c.stroke(); }
+  }
+
+  drawSpeed(); drawDist(); buildTiles(); buildDecoder(); syncAlerts();
+  $('#pos').textContent = (t + 1) + ' / ' + D.records.length;
+  const pct = t / Math.max(1, D.records.length - 1) * 100;
+  $('#tlf').style.width = pct + '%'; $('#tlh').style.left = pct + '%';
+  const tr = $('#rows').children[t];
+  [...$('#rows').children].forEach(r => r.classList.remove('cur'));
+  if(tr){ tr.classList.add('cur'); const sc = tr.closest('.scroll');
+    if(tr.offsetTop < sc.scrollTop || tr.offsetTop > sc.scrollTop + sc.clientHeight - 36)
+      sc.scrollTop = tr.offsetTop - sc.clientHeight / 2; }
+}
+
+/* hover on the map */
+$('#map').onmousemove = e => {
+  if(!D || !P) return;
+  const b = e.currentTarget.getBoundingClientRect();
+  const mx = e.clientX - b.left, my = e.clientY - b.top;
+  let best = -1, bd = 13 * 13;
+  D.records.forEach((p, i) => { if(!isFix(p)) return;
+    const [x, y] = P.to(p); const d = (x - mx) ** 2 + (y - my) ** 2;
+    if(d < bd){ bd = d; best = i; } });
+  const tip = $('#tip');
+  if(best !== hover){ hover = best; redraw(); }
+  if(best < 0){ tip.classList.remove('on'); return; }
+  const p = D.records[best], [x, y] = P.to(p);
+  tip.textContent = '#' + p.index + '\n' + p.lat.toFixed(5) + ', ' + p.lon.toFixed(5)
+    + '\n' + p.speed_kmh.toFixed(1) + ' km/h  ' + (p.inside_geofence ? 'inside' : 'OUTSIDE');
+  tip.style.left = Math.min(x + 14, b.width - 170) + 'px';
+  tip.style.top = (y + 12) + 'px'; tip.classList.add('on');
+};
+$('#map').onmouseleave = () => { $('#tip').classList.remove('on');
+  if(hover >= 0){ hover = -1; redraw(); } };
+$('#map').onclick = () => { if(hover >= 0){ stop(); t = hover; frac = 0; redraw(); } };
+
+/* ---------------- sentence decoder ---------------- */
+const FCLASS = ['f-hdr','f-time','f-st','f-lat','f-lat','f-lon','f-lon','f-spd','f-o','f-o'];
+function buildDecoder(){
+  const r = D.records[t];
+  if(!r){ $('#dec').textContent = ''; return; }
+  const raw = r.raw || '';
+  let html = '', body = raw, cs = '';
+  const star = raw.indexOf('*');
+  if(star >= 0){ body = raw.slice(0, star); cs = raw.slice(star); }
+  body.split(',').forEach((f, i) => {
+    const cls = FCLASS[i] || 'f-o';
+    html += (i ? '<span class="f-o">,</span>' : '')
+         + `<span class="fld ${cls}">${f.replace(/</g,'&lt;') || '·'}</span>`;
+  });
+  if(cs) html += `<span class="fld f-cs">${cs.replace(/</g,'&lt;')}</span>`;
+  $('#dec').innerHTML = html || '<span class="mut">no sentence</span>';
+  $('#decv').innerHTML = r.valid
+    ? '<span class="vbadge ok">CHECKSUM OK · #' + r.index + '</span>'
+    : '<span class="vbadge bad">REJECTED BY ASSEMBLY · #' + r.index + '</span>';
+  const chip = (c, k, v) => `<div class="chip ${c}"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+  $('#chips').innerHTML = r.valid && isFix(r)
+    ? chip('lat','Latitude', r.lat.toFixed(6) + '°')
+      + chip('lon','Longitude', r.lon.toFixed(6) + '°')
+      + chip('spd','Speed', r.speed_kmh.toFixed(2) + ' km/h')
+      + chip('','Segment', r.segment_distance_km.toFixed(4) + ' km')
+      + chip('','Cumulative', r.cumulative_distance_km.toFixed(4) + ' km')
+      + chip('','Geofence', r.inside_geofence ? 'inside' : 'OUTSIDE')
+    : `<div class="chip"><div class="k">Result</div><div class="v bad">no fields extracted</div></div>`;
+}
+
+/* ---------------- charts ---------------- */
+function axes(c, w, h, top, L, R, T, B, fmt){
+  c.strokeStyle = 'rgba(255,255,255,.06)'; c.fillStyle = '#5a6276';
+  c.font = '10px ui-monospace,monospace';
+  for(let i = 0; i <= 4; i++){
+    const v = top * i / 4, y = T + (h - T - B) * (1 - i / 4);
+    c.beginPath(); c.moveTo(L, y); c.lineTo(w - R, y); c.stroke();
+    c.fillText(fmt(v), 7, y + 3);
+  }
+}
+function prep(id, h){
+  const cv = $(id), w = cv.clientWidth;
+  cv.width = w * devicePixelRatio; cv.height = h * devicePixelRatio;
+  const c = cv.getContext('2d'); c.scale(devicePixelRatio, devicePixelRatio);
+  c.clearRect(0, 0, w, h); return [c, w, h];
+}
+function drawSpeed(){
+  const [c, w, h] = prep('#spd', 195);
+  const pts = fixes(); if(!pts.length) return;
+  const lim = D.meta.speed_limit_kmh;
+  const top = Math.max(lim, ...pts.map(p => p.speed_kmh)) * 1.14;
+  const L = 44, R = 14, T = 12, B = 22;
+  const X = i => L + (w - L - R) * (i / Math.max(1, pts.length - 1));
+  const Y = v => T + (h - T - B) * (1 - v / top);
+  axes(c, w, h, top, L, R, T, B, v => v.toFixed(0));
+  c.strokeStyle = 'rgba(245,173,49,.8)'; c.setLineDash([5, 4]); c.lineWidth = 1.5;
+  c.beginPath(); c.moveTo(L, Y(lim)); c.lineTo(w - R, Y(lim)); c.stroke(); c.setLineDash([]);
+  c.fillStyle = '#f5ad31'; c.fillText('limit ' + lim.toFixed(0), w - R - 54, Y(lim) - 5);
+  const seen = upto().length;
+  c.strokeStyle = '#56a8ff'; c.lineWidth = 2.2; c.beginPath();
+  pts.forEach((p, i) => { const x = X(i), y = Y(p.speed_kmh); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+  c.stroke();
+  if(seen > 1){
+    c.strokeStyle = 'rgba(86,168,255,.25)'; c.lineWidth = 6; c.beginPath();
+    pts.slice(0, seen).forEach((p, i) => { const x = X(i), y = Y(p.speed_kmh);
+      i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke();
+  }
+  pts.forEach((p, i) => { if(!p.speed_violation) return;
+    c.fillStyle = '#f2605f'; c.beginPath(); c.arc(X(i), Y(p.speed_kmh), 3.2, 0, 7); c.fill(); });
+  if(seen){ const x = X(Math.min(seen - 1, pts.length - 1));
+    c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(x, T); c.lineTo(x, h - B); c.stroke(); }
+}
+function drawDist(){
+  const [c, w, h] = prep('#dst', 195);
+  const pts = fixes(); if(!pts.length) return;
+  const top = Math.max(...pts.map(p => p.cumulative_distance_km)) * 1.14 || 1;
+  const L = 44, R = 14, T = 12, B = 22;
+  const X = i => L + (w - L - R) * (i / Math.max(1, pts.length - 1));
+  const Y = v => T + (h - T - B) * (1 - v / top);
+  axes(c, w, h, top, L, R, T, B, v => v.toFixed(1));
+  const seen = Math.max(1, upto().length);
+  const g = c.createLinearGradient(0, T, 0, h - B);
+  g.addColorStop(0, 'rgba(69,201,141,.33)'); g.addColorStop(1, 'rgba(69,201,141,0)');
+  c.beginPath(); c.moveTo(X(0), h - B);
+  pts.slice(0, seen).forEach((p, i) => c.lineTo(X(i), Y(p.cumulative_distance_km)));
+  c.lineTo(X(seen - 1), h - B); c.closePath(); c.fillStyle = g; c.fill();
+  c.strokeStyle = 'rgba(255,255,255,.14)'; c.lineWidth = 1.5; c.beginPath();
+  pts.forEach((p, i) => { const x = X(i), y = Y(p.cumulative_distance_km);
+    i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke();
+  c.strokeStyle = '#45c98d'; c.lineWidth = 2.2; c.beginPath();
+  pts.slice(0, seen).forEach((p, i) => { const x = X(i), y = Y(p.cumulative_distance_km);
+    i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke();
+  const lastP = pts[seen - 1];
+  if(lastP){ const x = X(seen - 1), y = Y(lastP.cumulative_distance_km);
+    c.fillStyle = '#45c98d'; c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); }
+}
+
+/* ---------------- alerts, verification, table ---------------- */
+function buildAlerts(){
+  const s = D.summary, a = [];
+  if(s.geofence_exit_line) a.push(['#f2605f', 'Geofence exit detected',
+    'Sentence #' + s.geofence_exit_line + ' — vehicle left the permitted zone',
+    s.geofence_exit_line]);
+  if(s.speed_violation_line) a.push(['#f5ad31', 'Speed limit exceeded',
+    'Sentence #' + s.speed_violation_line + ' — above ' +
+    D.meta.speed_limit_kmh.toFixed(0) + ' km/h', s.speed_violation_line]);
+  if(s.corrupted_count) a.push(['#8e96ab', s.corrupted_count + ' corrupted sentences rejected',
+    'Failed the XOR checksum: #' +
+    D.records.filter(r => !r.valid).map(r => r.index).join(', #'), 0]);
+  if(!a.length) a.push(['#45c98d', 'No alerts', 'Trip completed within all limits', 0]);
+  $('#alerts').innerHTML = a.map(([col, ti, su, idx]) =>
+    `<div class="alert" data-at="${idx}" style="color:${col}">
+       <span class="dot" style="background:${col}"></span>
+       <div><div class="t" style="color:var(--fg)">${ti}</div>
+       <div class="s">${su}</div></div></div>`).join('');
+  [...$('#alerts').children].forEach(el => el.onclick = () => {
+    const at = +el.dataset.at; if(!at) return;
+    const i = D.records.findIndex(r => r.index === at);
+    if(i >= 0){ stop(); t = i; frac = 0; redraw(); } });
+}
+function syncAlerts(){
+  const idx = D.records[t] ? D.records[t].index : 0;
+  [...$('#alerts').children].forEach(el => {
+    const at = +el.dataset.at;
+    el.classList.toggle('live', at > 0 && idx >= at);
+  });
+}
+function buildVerify(){
+  const v = D.verification, r = v.reference || {}, s = D.summary;
+  const tol = v.tolerances || { distance_km: .01, speed_kmh: .05 };
+  const near = (a, b, x) => Math.abs(a - b) <= x;
+  const row = (n, val, ok) => `<div class="kv"><span class="n">${n}</span>
+    <span class="v ${ok === undefined ? '' : ok ? 'ok' : 'bad'}">${val}</span></div>`;
+  let html = row('Self test (host)', v.self_test, v.self_test === 'PASS');
+  if(v.on_target_self_test)
+    html += row('Self test (on target)', v.on_target_self_test, v.on_target_self_test === 'PASS');
+  if(r.total_distance_km !== undefined){
+    html += row('Distance — assembly', s.total_distance_km.toFixed(4) + ' km');
+    html += row('Distance — reference', r.total_distance_km.toFixed(4) + ' km',
+      near(s.total_distance_km, r.total_distance_km, tol.distance_km));
+    html += row('Max speed — assembly', s.max_speed_kmh.toFixed(4));
+    html += row('Max speed — reference', r.max_speed_kmh.toFixed(4),
+      near(s.max_speed_kmh, r.max_speed_kmh, tol.speed_kmh));
+    html += row('Geofence exit line', s.geofence_exit_line + ' / ' + r.geofence_exit_line,
+      s.geofence_exit_line === r.geofence_exit_line);
+    html += row('Speed violation line', s.speed_violation_line + ' / ' + r.speed_violation_line,
+      s.speed_violation_line === r.speed_violation_line);
+  }
+  $('#verify').innerHTML = html;
+}
+function buildRows(){
+  $('#rows').innerHTML = D.records.map((r, i) => {
+    const ok = r.valid, f = ok && isFix(r);
+    return `<tr class="${ok ? '' : 'bad'}" data-i="${i}">
+      <td>${String(r.index).padStart(2,'0')}</td>
+      <td class="${ok ? 'ok' : 'bad'}">${ok ? 'OK' : 'FAIL'}</td>
+      <td>${f ? r.lat.toFixed(6) : '—'}</td>
+      <td>${f ? r.lon.toFixed(6) : '—'}</td>
+      <td class="${r.speed_violation ? 'warn' : ''}">${ok ? r.speed_kmh.toFixed(1) : '—'}</td>
+      <td>${ok ? r.segment_distance_km.toFixed(4) : '—'}</td>
+      <td>${ok ? r.cumulative_distance_km.toFixed(3) : '—'}</td>
+      <td class="${!ok ? '' : r.inside_geofence ? 'ok' : 'bad'}">${ok ? (r.inside_geofence ? 'in' : 'out') : '—'}</td>
+      <td class="raw">${(r.raw || '').replace(/</g,'&lt;')}</td></tr>`;
+  }).join('');
+  [...$('#rows').children].forEach(tr => tr.onclick = () => {
+    stop(); t = +tr.dataset.i; frac = 0; redraw(); });
+}
+
+/* ---------------- playback ---------------- */
+function tick(ts){
+  if(!playing) return;
+  const dt = Math.min(90, ts - (lastTs || ts)); lastTs = ts;
+  frac += dt / (520 / speed);
+  while(frac >= 1){ frac -= 1; t++;
+    if(t >= D.records.length - 1){ t = D.records.length - 1; frac = 0; stop(); redraw(); return; } }
+  redraw(); raf = requestAnimationFrame(tick);
+}
+function play(){
+  if(playing) return;
+  if(t >= D.records.length - 1){ t = 0; frac = 0; }
+  playing = true; lastTs = 0; $('#play').textContent = '❚❚ Pause';
+  $('#play').classList.add('on'); raf = requestAnimationFrame(tick);
+}
+function stop(){
+  playing = false; cancelAnimationFrame(raf);
+  $('#play').textContent = '▶ Play'; $('#play').classList.remove('on');
+}
+$('#play').onclick = () => playing ? stop() : play();
+$('#rst').onclick = () => { stop(); t = 0; frac = 0; redraw(); };
+document.querySelectorAll('.sp').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.sp').forEach(x => x.classList.remove('on'));
+  b.classList.add('on'); speed = +b.dataset.s; });
+addEventListener('keydown', e => {
+  if(!D || e.target.tagName === 'INPUT') return;
+  if(e.code === 'Space'){ e.preventDefault(); playing ? stop() : play(); }
+  else if(e.key === 'ArrowRight'){ stop(); t = Math.min(D.records.length - 1, t + 1); frac = 0; redraw(); }
+  else if(e.key === 'ArrowLeft'){ stop(); t = Math.max(0, t - 1); frac = 0; redraw(); }
+  else if(e.key.toLowerCase() === 'r'){ stop(); t = 0; frac = 0; redraw(); }
+});
+addEventListener('resize', () => D && redraw());
+
+if(DEMO) load(DEMO);
+else document.querySelector('main').innerHTML =
+  '<div class="empty">Load a <code>results.json</code> to begin.</div>';
+</script>
+</body>
+</html>
