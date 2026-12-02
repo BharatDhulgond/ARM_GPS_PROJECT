@@ -55,7 +55,7 @@ directly. The program, per line:
    set through the bit-band alias, one store per bit.
 5. **Records** — writes a 32-byte trace record per line and updates the running trip totals.
 
-![One sentence, its fields colour-coded, and the values the assembly extracted](docs/sentence-decoder.png)
+![One sentence, its fields colour-coded, and the values the assembly extracted](dashboard/sentence-decoder.png)
 
 *The dashboard's decoder panel: each field is tinted where `find_field` walked to locate it,
 and the values beneath are the ones `parse_rmc` produced and stored in the trace buffer.*
