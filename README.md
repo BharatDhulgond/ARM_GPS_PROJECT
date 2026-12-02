@@ -10,7 +10,7 @@ Runs on the Keil µVision 5 simulator. Verified against an independent reference
 against itself: the program checks its own results on the target and leaves a verdict in
 memory.
 
-![The dashboard replaying a trip](docs/dashboard.png)
+![The dashboard replaying a trip](dashboard/dashboard.png)
 
 ---
 
