@@ -394,6 +394,4 @@ index from the log file, which keeps the record at 32 bytes.
 Course project for Advanced ARM Architectures, ECE, IIIT Bangalore.
 Written by Bharat Kumar under the guidance of Prof. Girish Kumar.
 
-## License
 
-[Choose one — MIT is a reasonable default for coursework you want to show people.]
