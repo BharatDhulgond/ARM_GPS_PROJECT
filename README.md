@@ -391,8 +391,8 @@ index from the log file, which keeps the record at 32 bytes.
 
 ## Context
 
-Course project for [course code and title], [department], IIIT Bangalore.
-Written by [your name] under the guidance of [guide's name].
+Course project for Advanced ARM Architectures, ECE, IIIT Bangalore.
+Written by Bharat Kumar under the guidance of Prof. Girish Kumar.
 
 ## License
 
