@@ -1,7 +1,10 @@
-; ===============================================================
-;  gps_main.s  -  vector table, start-up, SysTick pipeline driver
-;  Target: generic ARM Cortex-M4 with FPU (ARMCM4_FP), Keil simulator
-; ===============================================================
+;gps_main.s : Main Program and Execution Controller
+;Purpose: Controls the complete GPS processing workflow.
+;- Defines the interrupt vector table and startup sequence.
+;- Enables the FPU and initializes SRAM, configuration and SysTick.
+;- Processes one GPS sentence per SysTick interrupt.
+;- Calls validation, parsing and trip-processing routines.
+;- Finalizes the trip and performs the on-target self-test.
 
         GET     gps_defs.inc
 
@@ -10,6 +13,9 @@
         EXPORT  __Vectors
 
 __Vectors
+; The core fetches the stack pointer from entry 0 and the reset address from
+; entry 1. Faults we do not handle point at a spin loop, easy to spot in the
+; debugger.
         DCD     STACK_TOP               ;  0  initial main stack pointer
         DCD     Reset_Handler           ;  1  reset
         DCD     Default_Handler         ;  2  NMI
@@ -54,11 +60,15 @@ __Vectors
 Reset_Handler PROC
         EXPORT  Reset_Handler
 
+        ; start-up order: FPU on -> cycle counter -> clear SRAM and load CONFIG
+        ; -> start the tick. Only then can S registers be touched.
         BL      init_fpu
         BL      init_dwt
         BL      init_state
         BL      init_systick
 
+        ; nothing to do in the foreground: one sentence is processed per SysTick,
+        ; and the handler sets F_COMPLETE when the log runs out
 main_loop
         LDR     R0, =F_COMPLETE         ; bit-band read: one LDR, one bit
         LDR     R0, [R0]
@@ -141,7 +151,7 @@ init_state PROC
         LDR     R1, =0x900
         MOVS    R2, #0
 is_zero
-        STR     R2, [R0], #4
+        STR     R2, [R0], #4            ; post-indexed: store, then advance R0 by 4
         SUBS    R1, R1, #4
         BNE     is_zero
 
@@ -219,6 +229,7 @@ SysTick_Handler PROC
         BL      read_cycles
         MOV     R8, R0
 
+        ; ---- fetch the next sentence; none left means the run is over ----
         BL      next_line               ; R0=ptr  R1=len  R2=found
         CMP     R2, #0
         BEQ     st_end_of_log
@@ -242,9 +253,9 @@ SysTick_Handler PROC
         MOVS    R7, #0                  ; R7 is the record status word
         CMP     R0, #0
         IT      NE
-        MOVNE   R7, #ST_VALID
+        MOVNE   R7, #ST_VALID        ; checksum passed
         BL      read_cycles
-        SUBS    R10, R0, R9
+        SUBS    R10, R0, R9             ; cycles spent inside stage 1
 
         ; ---- running counters --------------------------------
         LDR     R6, =TRIP_ADDR
@@ -308,6 +319,7 @@ st_record
         CMP     R0, R1
         BHS     st_exit
 
+        ; ---- write this sentence's 32-byte trace record ----
         STRH    R11, [R0, #R_INDEX]
         STRH    R7,  [R0, #R_STATUS]
         STRH    R10, [R0, #R_CYC_VAL]
@@ -320,7 +332,7 @@ st_record
         STRH    R1, [R2, #R_CYC_TOT]
         MOV     R0, R2
 
-        ADDS    R0, R0, #REC_SIZE
+        ADDS    R0, R0, #REC_SIZE       ; move the cursor to the next record slot
         STR     R0, [R6, #SC_RECPTR]
 
 st_exit
@@ -365,7 +377,7 @@ finalise PROC
         VCMP.F32        S0, S1
         VMRS            APSR_nzcv, FPSCR
         IT      GT
-        ORRGT   R6, R6, #FM_DIST
+        ORRGT   R6, R6, #FM_DIST        ; distance differs by more than the tolerance
 
         VLDR    S0, [R5, #TS_MAXSPD]
         VLDR    S1, [R4, #EX_MAXSPD]
@@ -407,6 +419,7 @@ finalise PROC
         IT      NE
         ORRNE   R6, R6, #FM_SPDLINE
 
+        ; a mask of 0 means every field matched, so the verdict word reads 'PASS'
         LDR     R0, =SELFTEST_ADDR
         STR     R6, [R0, #ST_FAILMASK]
         CMP     R6, #0

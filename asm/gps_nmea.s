@@ -1,11 +1,13 @@
-; ===============================================================
-;  gps_nmea.s  -  sentence framing and XOR checksum validation
-;
-;  Register contract used throughout this project:
-;    arguments and results in R0-R3
-;    R4-R11 preserved by every subroutine
-;    each routine saves LR and returns with POP {.., PC}
-; ===============================================================
+;what this codefile is doing?
+;gps_nmea.s :  NMEA Sentence Handling
+
+;Purpose: Extracts individual GPS sentences and validates their integrity.
+;- Reads the GPS log one sentence at a time.
+;- Handles line endings and detects the end of the log.
+;- Calculates the XOR checksum and compares it with the received checksum.
+;- Converts hexadecimal checksum characters into numeric values.
+;- Rejects malformed or corrupted sentences.
+
 
         GET     gps_defs.inc
 
@@ -33,6 +35,7 @@ next_line PROC
         CMP     R1, #0
         BEQ     nl_end
 
+        ; scan forward until LF or the 0x00 sentinel: that span is one sentence
         MOVS    R1, #0                  ; R1 = running length
 nl_scan
         LDRB    R2, [R0, R1]
@@ -99,11 +102,13 @@ checksum_validate PROC
         MOVS    R2, #0                  ; R2 = running XOR
         MOVS    R3, #1                  ; R3 = cursor, first payload byte
 
+        ; XOR every byte strictly between '$' and '*'
 cv_loop
         CMP     R3, R5
         BHS     cv_fail                 ; hit the end without finding '*'
         LDRB    R6, [R4, R3]
         CMP     R6, #CH_STAR
+        ; '*' found: R3 and R7 index the two ASCII hex digits of the checksum
         BEQ     cv_star
         EORS    R2, R2, R6
         ADDS    R3, R3, #1
@@ -127,7 +132,7 @@ cv_star
         BEQ     cv_fail
         ORRS    R6, R6, R0              ; R6 = checksum the sentence claims
 
-        CMP     R6, R2
+        CMP     R6, R2               ; claimed checksum vs computed XOR
         BNE     cv_fail
 
         MOVS    R0, #1
@@ -152,6 +157,7 @@ hex2nib PROC
         CMP     R0, #'0'
         BLO     hn_bad
         CMP     R0, #'9'
+        ; not 0-9, so try 'A'-'F', then 'a'-'f'
         BHI     hn_upper
         SUBS    R0, R0, #'0'
         POP     {R1, PC}

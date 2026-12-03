@@ -1,12 +1,13 @@
-; ===============================================================
-;  gps_geo.s  -  trigonometry, great-circle distance, trip rules
-;
-;  Register contract:
-;    arguments and results in R0-R3 and S0-S3
-;    R4-R11 and S16-S31 preserved
-;    sin_taylor and cos_taylor touch S0-S3 only, so a caller may
-;    hold values in S16 upwards across them
-; ===============================================================
+;what is this codefile doing?
+;gps_geo.s – Distance and Vehicle Monitoring
+;Purpose: Performs geographical calculations and checks vehicle restrictions.
+;- Implements sine and cosine using Taylor-series approximations.
+;- Calculates distance between GPS points using the Haversine formula.
+;- Maintains cumulative trip distance and maximum speed.
+;- Detects geofence exits and speed-limit violations.
+;- Updates corresponding status and alert flags.
+
+
 
         GET     gps_defs.inc
 
@@ -23,16 +24,13 @@
 ;
 ;  Maclaurin series to x^11, evaluated by Horner's method in y = x^2:
 ;      sin x = x * (1 - y/6 + y^2/120 - y^3/5040 + y^4/362880 - y^5/39916800)
-;  Horner turns eleven powers into five multiply-add pairs and needs
-;  no range reduction over this interval. The arguments this project
-;  actually passes are half-deltas of about 1e-5 radians, where the
-;  first term alone is already exact to single precision; the later
-;  terms are there so the routine is correct in general.
+
 ; ---------------------------------------------------------------
 sin_taylor PROC
         EXPORT  sin_taylor
         VMUL.F32        S1, S0, S0              ; y = x*x
 
+        ; Horner, innermost (smallest) term first: S2 = ((..*y + c)*y + c)*y + c
         VLDR.F32        S2, =-0.000000025052108 ; -1/39916800
         VLDR.F32        S3, =0.0000027557319    ;  1/362880
         VMUL.F32        S2, S2, S1
@@ -65,8 +63,6 @@ sin_taylor PROC
 ;    out  S0 = cos x
 ;
 ;      cos x = 1 - y/2 + y^2/24 - y^3/720 + y^4/40320 - y^5/3628800
-;  Truncation error at x = pi/2 is about 5e-7, below what float32
-;  can represent either side of it.
 ; ---------------------------------------------------------------
 cos_taylor PROC
         EXPORT  cos_taylor
@@ -96,7 +92,7 @@ cos_taylor PROC
         ENDP
 
 
-; ---------------------------------------------------------------
+
 ;  haversine
 ;    in   S0 = lat1, S1 = lon1, S2 = lat2, S3 = lon2, all in
 ;         signed decimal degrees
@@ -104,17 +100,13 @@ cos_taylor PROC
 ;
 ;      a = sin^2(dphi/2) + cos(phi1) * cos(phi2) * sin^2(dlambda/2)
 ;      d = 2 * R * asin(sqrt(a))
-;
-;  asin is not computed. For points a few hundred metres apart,
-;  sqrt(a) is around 1e-5, where asin(x) differs from x by x^3/6,
-;  a relative error near 1e-11 - far below float32 resolution. So
-;  d = 2 * R * sqrt(a), which costs one VSQRT and nothing else.
-; ---------------------------------------------------------------
+
 haversine PROC
         EXPORT  haversine
         PUSH    {R4, LR}
         VPUSH   {S16-S21}
 
+        ; S20 converts degrees to radians, S21 = 0.5 forms the half-deltas
         VLDR.F32        S20, =0.017453292       ; pi/180
         VLDR.F32        S21, =0.5
 
@@ -129,6 +121,7 @@ haversine PROC
         VMUL.F32        S19, S19, S20
         VMUL.F32        S19, S19, S21
 
+        ; a = sin^2(dphi/2) + cos(phi1) * cos(phi2) * sin^2(dlambda/2)
         VMOV.F32        S0, S18
         BL              sin_taylor
         VMUL.F32        S18, S0, S0             ; sin^2(dphi/2)
@@ -148,7 +141,7 @@ haversine PROC
         VMUL.F32        S19, S19, S16
         VADD.F32        S18, S18, S19           ; a
 
-        VSQRT.F32       S0, S18
+        VSQRT.F32       S0, S18        ; d = 2R * sqrt(a), since asin(x) ~ x here
         VLDR.F32        S1, =12742.0            ; 2 * 6371 km
         VMUL.F32        S0, S0, S1
 
@@ -157,7 +150,7 @@ haversine PROC
         ENDP
 
 
-; ---------------------------------------------------------------
+
 ;  process_fix
 ;    in   R0 = trace record pointer, or 0 if the buffer is full
 ;         R1 = 1-based sentence index
@@ -168,7 +161,7 @@ haversine PROC
 ;  against the previous fix, running total, geofence test, speed
 ;  limit test, running maximum. Alert flags are raised through the
 ;  bit-band alias, one store per bit.
-; ---------------------------------------------------------------
+
 process_fix PROC
         EXPORT  process_fix
         PUSH    {R4-R8, LR}
@@ -183,9 +176,10 @@ process_fix PROC
         VLDR    S17, [R0, #CF_LON]
         VLDR    S18, [R0, #CF_SPEED]
 
-        ; ---- segment distance --------------------------------
+        ;  segment distance
         MOVS    R0, #0
         VMOV            S19, R0         ; 0x00000000 is +0.0f
+        ; the very first fix has no predecessor, so its segment distance stays 0
         LDR     R0, =F_FIRSTFIX
         LDR     R1, [R0]
         CMP     R1, #0
@@ -210,11 +204,13 @@ pf_dist_done
         VSTR    S16, [R0, #PV_LAT]
         VSTR    S17, [R0, #PV_LON]
 
+        ; running total: TRIP_STATE.DIST = DIST + this segment
         LDR     R7, =TRIP_ADDR
         VLDR    S0, [R7, #TS_DIST]
         VADD.F32        S0, S0, S19
         VSTR    S0, [R7, #TS_DIST]
 
+        ; R4 = 0 means the 64-record buffer is full: still compute, just do not store
         CMP     R4, #0
         BEQ     pf_fence
         VSTR    S16, [R4, #R_LAT]
@@ -223,7 +219,7 @@ pf_dist_done
         VSTR    S19, [R4, #R_SEGDIST]
         VSTR    S0,  [R4, #R_CUMDIST]
 
-        ; ---- geofence ----------------------------------------
+        ;  geofence 
 pf_fence
         LDR     R8, =CONFIG_ADDR
         VLDR    S0, [R8, #CFG_LAT]
@@ -232,9 +228,11 @@ pf_fence
         VMOV.F32        S3, S17
         BL      haversine               ; distance from the fence centre
         VLDR    S1, [R8, #CFG_RADIUS]
+        ; a VFP compare sets flags in FPSCR; VMRS copies them into APSR
+        ; so an ordinary conditional branch can be used
         VCMP.F32        S0, S1
         VMRS            APSR_nzcv, FPSCR
-        BGT     pf_outside
+        BGT     pf_outside                ; distance from centre > radius -> outside
         ORR     R6, R6, #ST_INFENCE
         B       pf_speed
 
@@ -245,9 +243,9 @@ pf_outside
         BNE     pf_speed
         MOVS    R1, #1
         STR     R1, [R0]
-        STR     R5, [R7, #TS_FENCELINE]
+        STR     R5, [R7, #TS_FENCELINE]  ; sentence number of the first fence exit
 
-        ; ---- speed limit -------------------------------------
+        ; speed limit 
 pf_speed
         VLDR    S1, [R8, #CFG_SPDLIM]
         VCMP.F32        S18, S1
@@ -262,15 +260,16 @@ pf_speed
         STR     R1, [R0]
         STR     R5, [R7, #TS_SPDLINE]
 
-        ; ---- running maximum ---------------------------------
+        ; running maximum 
 pf_maxspd
         VLDR    S0, [R7, #TS_MAXSPD]
         VCMP.F32        S18, S0
         VMRS            APSR_nzcv, FPSCR
         BLE     pf_done
-        VSTR    S18, [R7, #TS_MAXSPD]
+        VSTR    S18, [R7, #TS_MAXSPD]     ; new running maximum
 
 pf_done
+        ; hand the collected status bits back to the SysTick handler
         MOV     R0, R6
         VPOP    {S16-S19}
         POP     {R4-R8, PC}

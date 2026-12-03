@@ -1,17 +1,20 @@
-; ===============================================================
-;  gps_parse.s  -  RMC field extraction and ASCII to float32
-;
-;  Register contract:
-;    arguments and results in R0-R3, R4-R11 preserved
-;    S0-S3 are scratch across these calls; S16-S19 preserved
-;    (on exception entry the hardware stacks S0-S15 and FPSCR,
-;     so the handler does not have to save them itself)
-; ===============================================================
+;what is this codefile doing?
+;gps_parse.s – GPS Parsing and Coordinate Conversion
+
+;Purpose: Converts raw NMEA text into usable numerical GPS data.
+;- Extracts fields from GPRMC sentences.
+;- Validates GPS fix status.
+;- Converts ASCII numbers into 32-bit floating-point values.
+;- Converts NMEA degrees-and-minutes coordinates into decimal degrees.
+;- Handles North/South and East/West signs.
+;- Converts speed from knots into km/h.
 
         GET     gps_defs.inc
 
         AREA    GPSCONST, DATA, READONLY
         ALIGN   4
+; 10^0 .. 10^9. Indexed by the digit count after the decimal point,
+; so the scale factor is a table load instead of a loop of multiplies.
 POW10_TBL
         DCFS    1.0
         DCFS    10.0
@@ -49,8 +52,10 @@ find_field PROC
         MOVS    R7, #0                  ; cursor
         MOVS    R3, #0                  ; field the cursor sits in
 
+        ; step 1: skip past R6 commas to reach the start of the wanted field
 ff_seek
         CMP     R3, R6
+        ; step 2: field runs from here to the next ',' or '*' or end of sentence
         BEQ     ff_start
 ff_seek_loop
         CMP     R7, R5
@@ -116,6 +121,7 @@ ascii_to_f32 PROC
         MOVS    R7, #0                  ; point seen
         MOVS    R8, #0                  ; digits seen
 
+        ; single pass: accumulate digits as an integer, counting those after '.'
 af_loop
         CMP     R6, R5
         BHS     af_end
@@ -149,11 +155,11 @@ af_end
         BHI     af_fail                 ; beyond the scale table
 
         VMOV            S0, R2
-        VCVT.F32.U32    S0, S0
+        VCVT.F32.U32    S0, S0            ; one integer-to-float conversion for the whole number
         LDR     R0, =POW10_TBL
         LDR     R1, [R0, R3, LSL #2]    ; 10^R3 as a float bit pattern
         VMOV            S1, R1
-        VDIV.F32        S0, S0, S1
+        VDIV.F32        S0, S0, S1      ; one divide by 10^(digits after the point)
 
         MOVS    R0, #1
         POP     {R4-R8, PC}
@@ -186,6 +192,7 @@ ddmm_to_deg PROC
         MOV     R6, R2
 
         MOVS    R7, #0                  ; locate the decimal point
+        ; minutes are always 2 digits wide, so degrees end 2 chars before the '.'
 dd_find
         CMP     R7, R5
         BHS     dd_fail
@@ -215,7 +222,7 @@ dd_got
 
         VLDR.F32        S17, =60.0
         VDIV.F32        S0, S0, S17
-        VADD.F32        S0, S16, S0
+        VADD.F32        S0, S16, S0    ; decimal degrees = dd + mm.mmmm / 60
 
         CMP     R6, #'S'
         BEQ     dd_neg
@@ -268,9 +275,11 @@ parse_rmc PROC
         CMP     R1, #0
         BEQ     pr_fail
         LDRB    R3, [R0]
-        CMP     R3, #'A'
+        CMP     R3, #'A'               ; 'A' = receiver has a fix, 'V' = no fix, reject
         BNE     pr_fail
 
+        ; hemisphere is fetched before the coordinate, because ddmm_to_deg
+        ; needs it in R2 to decide the sign
         MOV     R0, R4                  ; f4: N or S
         MOV     R1, R5
         MOVS    R2, #4
@@ -326,7 +335,7 @@ parse_rmc PROC
         BEQ     pr_fail
 
         VLDR.F32        S19, =1.852     ; knots to km/h
-        VMUL.F32        S18, S0, S19
+        VMUL.F32        S18, S0, S19    ; NMEA gives knots; the whole project works in km/h
 
         VMOV.F32        S0, S16
         VMOV.F32        S1, S17
